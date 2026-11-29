@@ -36,6 +36,9 @@ export default defineConfig(({ mode }) => {
         }),
         ALERT_FROM_EMAIL: bindings.text('alert@dawnlight-flora.com'),
         ALERT_TO_EMAIL: bindings.text('hanzhangzhai@gmail.com'),
+        GITHUB_REPO: bindings.text('poemDead/bigflower-today'),
+        // Optional secret: upload via `cf workers secrets update --worker bigflower-today --type secret_text GITHUB_TOKEN`
+        // to enable automatic GitHub Issue creation on parser alerts.
         OPENROUTER_API_KEY: bindings.secret(),
         OPENROUTER_MODEL: bindings.text('deepseek/deepseek-v4.1-flash-1017'),
         APP_ENV: bindings.text(isDev ? 'local' : 'production'),

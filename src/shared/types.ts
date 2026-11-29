@@ -60,7 +60,9 @@ export interface CutFlowerItem {
   googleImageUrl: string;
 }
 
-export type ParserMode = 'rule' | 'workers_ai' | 'anthropic' | 'failed';
+export type ParserMode = 'rule' | 'workers_ai' | 'openrouter' | 'anthropic' | 'failed';
+
+export type FallbackStatus = 'workers_ai_ok' | 'openrouter_ok' | 'anthropic_ok' | 'failed';
 
 export interface ParserAlert {
   postId: string;
@@ -68,7 +70,7 @@ export interface ParserAlert {
   postUrl: string;
   isoDate: string;
   reason: string;
-  fallbackStatus: 'workers_ai_ok' | 'anthropic_ok' | 'failed';
+  fallbackStatus: FallbackStatus;
   fallbackItemCount: number;
   rawExcerpt: string;
   createdAt: string;

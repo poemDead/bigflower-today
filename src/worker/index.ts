@@ -8,6 +8,7 @@ import type {
   CutFlowerRawItem,
   DictionaryEntry,
   DictionaryStatus,
+  FallbackStatus,
   ParserMode,
   TodayArrivalStatus,
   TouchakuInfo,
@@ -38,7 +39,9 @@ import {
   type StoredParsedBatch,
 } from './db.ts';
 import {
-  extractCutFlowersWithAnthropicFallback,
+  commentGitHubIssueRecovery,
+  createParserAlertGitHubIssue,
+  extractCutFlowersWithOpenRouterFallback,
   extractCutFlowersWithWorkersAi,
   judgeParsedCutFlowersWithClef,
   sendParserAlertEmail,
@@ -64,10 +67,13 @@ export interface Env extends AiEnvConfig {
   ALERT_FROM_EMAIL?: string;
   ALERT_TO_EMAIL?: string;
   ALERT_WEBHOOK_URL?: string;
+  GITHUB_TOKEN?: string;
+  GITHUB_REPO?: string;
 }
 
 const CACHE_TTL_MS = 5 * 60 * 1000; // 5 minutes
 const CRON_TRANSLATE_LIMIT = 15;
+const CRON_MAX_CHUNKS_PER_RUN = 6;
 
 const ALLOWED_IMAGE_HOSTS = ['bigflower.co.jp', 'www.bigflower.co.jp'];
 
@@ -159,13 +165,14 @@ async function resolveAndStorePost(
   }
 
   if (needsFallback) {
-    let fallbackStatus: 'workers_ai_ok' | 'anthropic_ok' | 'failed' = 'failed';
+    let fallbackStatus: FallbackStatus = 'failed';
     let fallbackError = '';
 
     // 1. Primary fallback: Cloudflare Workers AI free tier (@cf/openai/gpt-oss-120b)
+    //    Uses zero-typo line-boundary selection first, freeform extraction only if needed.
     if (env.AI) {
       try {
-        const extracted = await extractCutFlowersWithWorkersAi(
+        const { items: extracted } = await extractCutFlowersWithWorkersAi(
           env.AI,
           post.title,
           post.plainText,
@@ -180,23 +187,23 @@ async function resolveAndStorePost(
       }
     }
 
-    // 2. Secondary fallback (e.g. local dev without remote Workers AI binding)
-    if (fallbackStatus === 'failed' && env.ANTHROPIC_API_KEY?.trim()) {
+    // 2. Secondary fallback: OpenRouter (deepseek/deepseek-v4.1-flash-1017)
+    if (fallbackStatus === 'failed' && env.OPENROUTER_API_KEY?.trim()) {
       try {
-        const extracted = await extractCutFlowersWithAnthropicFallback(
+        const extracted = await extractCutFlowersWithOpenRouterFallback(
           env,
           post.title,
           post.plainText,
         );
         if (extracted.length > 0) {
           finalItems = extracted;
-          parserMode = 'anthropic';
-          fallbackStatus = 'anthropic_ok';
+          parserMode = 'openrouter';
+          fallbackStatus = 'openrouter_ok';
         }
       } catch (err) {
         fallbackError = [
           fallbackError,
-          `Anthropic: ${err instanceof Error ? err.message : String(err)}`,
+          `OpenRouter: ${err instanceof Error ? err.message : String(err)}`,
         ]
           .filter(Boolean)
           .join(' | ');
@@ -215,7 +222,7 @@ async function resolveAndStorePost(
       ? `${triggerReason || '硬规则解析失败'}（${fallbackError.slice(0, 160)}）`
       : triggerReason || '硬规则解析异常，疑似博客格式变更';
 
-    const { isNew } = await upsertParserAlert(env.DB, {
+    const { isNew, previousFallbackStatus } = await upsertParserAlert(env.DB, {
       postId: post.id,
       postTitle: post.title,
       postUrl: post.link,
@@ -226,7 +233,19 @@ async function resolveAndStorePost(
       rawExcerpt: post.rawExcerpt,
     });
 
+    const recoveredFromFailed =
+      !isNew && previousFallbackStatus === 'failed' && fallbackStatus !== 'failed';
+
     if (isNew) {
+      const ghResult = await createParserAlertGitHubIssue(env, {
+        postId: post.id,
+        postTitle: post.title,
+        isoDate: post.isoDate,
+        reason,
+        fallbackStatus,
+        fallbackItemCount: finalItems.length,
+        rawExcerpt: post.rawExcerpt,
+      });
       await sendParserAlertEmail(env, {
         postTitle: post.title,
         postUrl: post.link,
@@ -235,6 +254,7 @@ async function resolveAndStorePost(
         fallbackStatus,
         fallbackItemCount: finalItems.length,
         rawExcerpt: post.rawExcerpt,
+        issueUrl: ghResult.issueUrl,
       });
       await sendParserAlertWebhook(env.ALERT_WEBHOOK_URL, {
         postTitle: post.title,
@@ -243,7 +263,30 @@ async function resolveAndStorePost(
         fallbackStatus,
         fallbackItemCount: finalItems.length,
       });
+    } else if (recoveredFromFailed) {
+      await commentGitHubIssueRecovery(env, {
+        postId: post.id,
+        fallbackStatus,
+        itemCount: finalItems.length,
+      });
+      await sendParserAlertEmail(env, {
+        postTitle: post.title,
+        postUrl: post.link,
+        isoDate: post.isoDate,
+        reason,
+        fallbackStatus,
+        fallbackItemCount: finalItems.length,
+        rawExcerpt: post.rawExcerpt,
+        isRecovery: true,
+      });
     }
+  } else if (existing?.parserMode === 'failed') {
+    await dismissParserAlert(env.DB, post.id);
+    await commentGitHubIssueRecovery(env, {
+      postId: post.id,
+      fallbackStatus: 'rule',
+      itemCount: finalItems.length,
+    });
   }
 
   return await upsertParsedBatch(env.DB, {
@@ -878,17 +921,23 @@ async function runScheduledSyncJob(env: Env): Promise<{
   let remainingCount = 0;
 
   if (latestBatch && detectAiProvider(env)) {
-    try {
-      const res = await translatePendingInBatch(env, latestBatch, {
-        forceRetranslateAi: false,
-        limit: CRON_TRANSLATE_LIMIT,
-      });
-      translatedCount = res.translatedCount;
-      remainingCount = res.remainingCount;
-    } catch (err) {
-      warnings.push(
-        `定时 AI 翻译失败：${err instanceof Error ? err.message : String(err)}`,
-      );
+    for (let chunk = 0; chunk < CRON_MAX_CHUNKS_PER_RUN; chunk += 1) {
+      try {
+        const res = await translatePendingInBatch(env, latestBatch, {
+          forceRetranslateAi: false,
+          limit: CRON_TRANSLATE_LIMIT,
+        });
+        translatedCount += res.translatedCount;
+        remainingCount = res.remainingCount;
+        if (res.remainingCount === 0 || res.translatedCount === 0) {
+          break;
+        }
+      } catch (err) {
+        warnings.push(
+          `定时 AI 翻译失败：${err instanceof Error ? err.message : String(err)}`,
+        );
+        break;
+      }
     }
   }
 

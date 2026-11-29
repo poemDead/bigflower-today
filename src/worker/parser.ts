@@ -313,8 +313,8 @@ export function normalizeFallbackJa(raw: string): string {
   // Convert katakana-adjacent hyphen `-` into Japanese prolonged sound mark `ー`
   s = s.replace(/([\u30A0-\u30FF])-([\u30A0-\u30FF'"「」()（）\s]|$)/g, '$1ー$2');
   s = s.replace(/([\u30A0-\u30FF])-([\u30A0-\u30FF'"「」()（）\s]|$)/g, '$1ー$2');
-  // Replace paired quotes with Japanese corner brackets for readability
-  s = s.replace(/['"]([^'"]+)['"]/g, '「$1」');
+  // Replace paired straight or curly quotes with Japanese corner brackets for readability
+  s = s.replace(/['"“‘]([^'"”’]+)['"”’]/g, '「$1」');
   // Clean up unclosed trailing parenthesis from truncated shop exports
   const openParens = (s.match(/\(/g) || []).length;
   const closeParens = (s.match(/\)/g) || []).length;
@@ -327,7 +327,7 @@ export function normalizeFallbackJa(raw: string): string {
 
 export function buildCanonicalRawKey(raw: string): string {
   return normalizeFallbackJa(raw)
-    .replace(/[「」'"`]/g, ' ')
+    .replace(/[「」'"`“”‘’]/g, ' ')
     .replace(/\s+/g, ' ')
     .trim()
     .toLowerCase();
@@ -335,7 +335,7 @@ export function buildCanonicalRawKey(raw: string): string {
 
 function simplifyForComparison(text: string): string {
   return toFullWidthKatakana(text)
-    .replace(/['"「」()（）・･\s\-ー]/g, '')
+    .replace(/['"「」“”‘’()（）・･\s\-ー]/g, '')
     .replace(/[ァィゥェォャュョッ]/g, (ch) => {
       const bigMap: Record<string, string> = {
         ァ: 'ア',
@@ -375,13 +375,8 @@ const SKIP_NON_FLOWER_KEYWORDS = [
 ];
 
 const POTTED_SECTION_MARKERS = [
-  /^[＜<【]?鉢花[＞>】]?$/,
-  /^[＜<【]?鉢物[＞>】]?$/,
-  /^[＜<【]?花苗[＞>】]?$/,
-  /^[＜<【]?観葉(植物)?[＞>】]?$/,
-  /^[＜<【]?多肉(植物)?[＞>】]?$/,
-  /^[＜<【]?蘭鉢[＞>】]?$/,
-  /^鉢[花物]・(花苗|蘭)/,
+  /^[＜<【]?(?:鉢花|鉢物|花苗|観葉(?:植物)?|多肉(?:植物)?|蘭鉢)(?:[・･\/／＆&、,\s]+(?:鉢花|鉢物|花?苗|蘭鉢?|観葉(?:植物)?|多肉(?:植物)?))*[＞>】]?$/,
+  /^鉢[花物][・･\/／＆&、,\s]/,
 ];
 
 function isPottedHeaderLine(line: string): boolean {
@@ -389,7 +384,11 @@ function isPottedHeaderLine(line: string): boolean {
   if (POTTED_SECTION_MARKERS.some((re) => re.test(normalized))) {
     return true;
   }
-  if (normalized.includes('大きさ(寸)') || normalized.includes('容姿')) {
+  if (
+    normalized.includes('大きさ(寸)') ||
+    normalized.includes('容姿') ||
+    normalized.includes('鉢サイズ')
+  ) {
     return true;
   }
   return false;
@@ -397,7 +396,18 @@ function isPottedHeaderLine(line: string): boolean {
 
 function isLikelyPottedItemLine(line: string): boolean {
   const normalized = toFullWidthKatakana(line);
-  return ['(ハチ)', '(苗)', 'ポット', '花苗'].some((kw) => normalized.includes(kw));
+  if (/\d+(?:\.\d+)?\s*寸/.test(normalized)) {
+    return true;
+  }
+  return [
+    '(ハチ)',
+    '(苗)',
+    'ポット',
+    '花苗',
+    'ハナナエモノルイ',
+    'ハチモノ',
+    'ハチバナ',
+  ].some((kw) => normalized.includes(kw));
 }
 
 function isCutFlowerMarkerLine(line: string): boolean {
@@ -469,20 +479,113 @@ function combineTwoColumnName(col0: string, col1: string): {
     return { rawDisplay: c0, keySource: c0 };
   }
   // e.g. ﾓﾝｽﾃﾗ(葉) vs ﾓﾝｽﾃﾗ(ﾊ) or 宿根ｶｽﾐｿｳ"ﾍﾞ-ﾙｽﾀ-" vs ｼﾕﾂｺﾝｶｽﾐｿｳ'ﾍﾞ-ﾙｽﾀ-'
+  // or ｳﾗｼﾞﾛﾓﾐ(ｺﾆﾌｧ-) vs ｳﾗｼﾞﾛﾓﾐ -> prefer col0 because it has Kanji/full cultivar name
   if (
     s0.includes(s1) ||
-    s1.includes(s0) ||
-    /["'「]/.test(c0) ||
+    /["'「“‘]/.test(c0) ||
     (c0.includes('(') && c1.includes('('))
   ) {
-    // Prefer col0 because it usually has Kanji + full cultivar name
     return { rawDisplay: c0, keySource: c0 };
+  }
+  // e.g. ﾕｰｶﾘ + ｸﾞﾆﾕｰｶﾘ or ﾊﾞﾗ + ｽﾌﾟﾚｰﾊﾞﾗ -> col1 is the specific variety containing the species
+  if (s1.includes(s0) && s1.length > s0.length) {
+    return { rawDisplay: c1, keySource: c1 };
   }
 
   return {
     rawDisplay: `${c0} ${c1}`,
     keySource: `${c0} ${c1}`,
   };
+}
+
+export interface LineBoundsSelection {
+  startLine: number; // 1-indexed inclusive over non-empty trimmed lines
+  endLine: number; // 1-indexed inclusive
+  excludeLines?: number[];
+  formatMode: 'name_size' | 'group_variety';
+}
+
+/**
+ * Deterministic extractor driven by AI-selected line boundaries.
+ * Zero katakana hallucination: exact text comes straight from the original post lines.
+ */
+export function extractCutFlowersByLineBounds(
+  plainText: string,
+  bounds: LineBoundsSelection,
+): CutFlowerRawItem[] {
+  const lines = plainText
+    .replace(/\r\n/g, '\n')
+    .split('\n')
+    .map((l) => l.trim())
+    .filter((l) => l.length > 0);
+
+  const startIdx = Math.max(0, Math.floor(bounds.startLine) - 1);
+  const endIdx = Math.min(lines.length - 1, Math.floor(bounds.endLine) - 1);
+  if (startIdx > endIdx || lines.length === 0) {
+    return [];
+  }
+
+  const excluded = new Set((bounds.excludeLines ?? []).map((n) => Math.floor(n)));
+  const itemMap = new Map<string, CutFlowerRawItem>();
+
+  for (let i = startIdx; i <= endIdx; i += 1) {
+    const lineNo = i + 1;
+    if (excluded.has(lineNo)) continue;
+    const line = lines[i];
+    if (
+      isBoilerplateLine(line) ||
+      isCutFlowerHeaderLine(line) ||
+      isPottedHeaderLine(line) ||
+      isLikelyPottedItemLine(line)
+    ) {
+      continue;
+    }
+
+    const cols = splitColumns(line);
+    if (cols.length === 0) continue;
+    if (cols[cols.length - 1] === '寸') continue;
+
+    const fullLineNorm = toFullWidthKatakana(line);
+    if (SKIP_NON_FLOWER_KEYWORDS.some((kw) => fullLineNorm.includes(kw))) {
+      continue;
+    }
+
+    let rawDisplay = '';
+    let keySource = '';
+    let size = '';
+
+    if (bounds.formatMode === 'name_size') {
+      rawDisplay = cols[0];
+      keySource = cols[0];
+      size = cols[1] ? toFullWidthKatakana(cols[1]).trim() : '';
+    } else {
+      const combined = combineTwoColumnName(cols[0], cols[1] ?? '');
+      rawDisplay = combined.rawDisplay;
+      keySource = combined.keySource;
+      size = cols[2] ? toFullWidthKatakana(cols[2]).trim() : '';
+    }
+
+    const rawKey = buildCanonicalRawKey(keySource);
+    if (!rawKey) continue;
+
+    const existing = itemMap.get(rawKey);
+    if (existing) {
+      existing.lotCount += 1;
+      if (size && !existing.sizes.includes(size)) {
+        existing.sizes.push(size);
+      }
+    } else {
+      itemMap.set(rawKey, {
+        rawKey,
+        rawDisplay,
+        fallbackCleanedJa: normalizeFallbackJa(keySource),
+        sizes: size ? [size] : [],
+        lotCount: 1,
+      });
+    }
+  }
+
+  return Array.from(itemMap.values());
 }
 
 export interface ParsedBlogPost extends BlogBatchSummary {

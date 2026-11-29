@@ -1,7 +1,12 @@
 import { describe, expect, it } from 'vitest';
 import { buildGoogleImageUrl } from '../src/shared/googleSearch.ts';
 import {
+  buildGitHubIssueBody,
+  sanitizeTextForPublicIssue,
+} from '../src/worker/fallbackParser.ts';
+import {
   buildCanonicalRawKey,
+  extractCutFlowersByLineBounds,
   normalizeFallbackJa,
   parseBlogRssXml,
   parseTouchakuHtml,
@@ -170,6 +175,79 @@ describe('parseBlogRssXml', () => {
     expect(posts[1].ruleNeedsFallback).toBe(true);
     expect(posts[1].fallbackReason).toContain('0 条');
     expect(posts[1].rawExcerpt).toContain('バラ（サムライ08）');
+  });
+
+  it('stops cleanly at compound potted header 鉢花・苗 and preserves specific varieties like グニユーカリ & スプレーバラ', () => {
+    const nov27RegressionXml = `<?xml version="1.0" encoding="UTF-8"?>
+<rdf:RDF xmlns="http://purl.org/rss/1.0/" xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#" xmlns:dc="http://purl.org/dc/elements/1.1/" xmlns:content="http://purl.org/rss/1.0/modules/content/">
+  <item rdf:about="http://bigflowersugi.blog.fc2.com/blog-entry-1840.html">
+    <link>http://bigflowersugi.blog.fc2.com/blog-entry-1840.html</link>
+    <title>11/27 切花・鉢花入荷品種詳細</title>
+    <content:encoded><![CDATA[品名	品種<br>ﾊﾞﾗ	ｽﾌﾟﾚｰﾊﾞﾗ<br>ﾕｰｶﾘ	ｸﾞﾆﾕｰｶﾘ<br>ﾕｰｶﾘ	ｸﾞﾆﾕｰｶﾘｴﾀﾞｶﾞﾜﾘ<br>雲竜柳“ﾄﾞﾗｺﾞﾝ”	ｳﾝﾘﾕｳﾔﾅｷﾞ(ﾄﾞﾗｺﾞﾝ)<br>葉ぼたん"恋衣"	ﾊﾎﾞﾀﾝ'ｺｲｺﾞﾛﾓ'<br>鉢花・苗<br>品名	品種	大きさ(寸)<br>ﾊﾅﾅｴﾓﾉﾙｲ	ｱﾙﾒﾘｱ	3.5	寸<br>ｼｸﾗﾒﾝ(ﾊﾁ)	ﾊｲﾗｲﾄ	5	寸]]></content:encoded>
+    <dc:subject>未分類</dc:subject>
+    <dc:date>2026-11-27T17:10:00+09:00</dc:date>
+  </item>
+</rdf:RDF>`;
+
+    const posts = parseBlogRssXml(
+      nov27RegressionXml,
+      new Date('2026-11-27T18:00:00+09:00'),
+    );
+    expect(posts).toHaveLength(1);
+    const items = posts[0].rawItems.map((i) => i.fallbackCleanedJa);
+    expect(items).toEqual([
+      'スプレーバラ',
+      'グニユーカリ',
+      'グニユーカリエダガワリ',
+      '雲竜柳「ドラゴン」',
+      '葉ぼたん「恋衣」',
+    ]);
+    expect(items).not.toContain('鉢花・苗');
+  });
+
+  it('extracts exact cut flowers deterministically via line-bounds fallback without typos', () => {
+    const plainText = [
+      'パソコンでの閲覧推奨です。',
+      '品名\t品種',
+      'ｱｽﾀｰ\tｽﾃﾗﾄｯﾌﾟﾌﾞﾙｰ',
+      'ﾗﾅﾝｷｭﾗｽ\tあんずてまり',
+      '鉢花・苗',
+      'ﾊﾅﾅｴﾓﾉﾙｲ\tｱﾙﾒﾘｱ\t3.5\t寸',
+    ].join('\n');
+
+    const extracted = extractCutFlowersByLineBounds(plainText, {
+      startLine: 3,
+      endLine: 4,
+      excludeLines: [],
+      formatMode: 'group_variety',
+    });
+    expect(extracted.map((i) => i.fallbackCleanedJa)).toEqual([
+      'アスター ステラトップブルー',
+      'ラナンキュラス あんずてまり',
+    ]);
+  });
+});
+
+describe('GitHub Issue sanitization', () => {
+  it('redacts upstream URLs and brand names from public issue bodies', () => {
+    expect(
+      sanitizeTextForPublicIssue(
+        'Check https://bigflower.co.jp/touchaku/index.php and ビックフラワー',
+      ),
+    ).toBe('Check [redacted-url] and [upstream]');
+
+    const body = buildGitHubIssueBody({
+      postId: 'blog-entry-1840',
+      postTitle: '11/27 切花・鉢花入荷品種詳細',
+      isoDate: '2026-11-27',
+      reason: 'Clef 判定异常',
+      fallbackStatus: 'workers_ai_ok',
+      fallbackItemCount: 75,
+      rawExcerpt: 'http://bigflowersugi.blog.fc2.com/blog-entry-1840.html\n品名\t品種\nﾊﾞﾗ\tｻﾑﾗｲ08',
+    });
+    expect(body).toContain('blog-entry-1840');
+    expect(body).not.toContain('bigflower');
+    expect(body).not.toContain('fc2.com');
   });
 });
 

@@ -13,6 +13,7 @@
     "typecheck": "tsc -b --noEmit",
     "set-key": "node scripts/setup-key.mjs",
     "set-openrouter-key": "node scripts/setup-openrouter-key.mjs",
+    "set-github-token": "node scripts/setup-github-token.mjs",
     "test:openrouter": "node scripts/test-openrouter.mjs",
     "db:migrate:local": "cf d1 migrations apply bigflower-today-db --local"
   },

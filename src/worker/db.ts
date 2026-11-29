@@ -2,6 +2,7 @@ import type {
   CutFlowerRawItem,
   DictionaryEntry,
   DictionaryStatus,
+  FallbackStatus,
   ParserAlert,
   ParserMode,
   TouchakuImage,
@@ -497,7 +498,7 @@ interface ParserAlertRow {
   post_url: string;
   iso_date: string;
   reason: string;
-  fallback_status: 'workers_ai_ok' | 'anthropic_ok' | 'failed';
+  fallback_status: FallbackStatus;
   fallback_item_count: number;
   raw_excerpt: string;
   created_at: string;
@@ -512,16 +513,16 @@ export async function upsertParserAlert(
     postUrl: string;
     isoDate: string;
     reason: string;
-    fallbackStatus: 'workers_ai_ok' | 'anthropic_ok' | 'failed';
+    fallbackStatus: FallbackStatus;
     fallbackItemCount: number;
     rawExcerpt: string;
   },
-): Promise<{ isNew: boolean }> {
+): Promise<{ isNew: boolean; previousFallbackStatus: FallbackStatus | null }> {
   await ensureSchema(db);
   const existing = await db
-    .prepare('SELECT post_id FROM parser_alerts WHERE post_id = ?')
+    .prepare('SELECT post_id, fallback_status FROM parser_alerts WHERE post_id = ?')
     .bind(alert.postId)
-    .first<{ post_id: string }>();
+    .first<{ post_id: string; fallback_status: FallbackStatus }>();
 
   const now = new Date().toISOString();
   await db
@@ -554,7 +555,10 @@ export async function upsertParserAlert(
     )
     .run();
 
-  return { isNew: !existing };
+  return {
+    isNew: !existing,
+    previousFallbackStatus: existing?.fallback_status ?? null,
+  };
 }
 
 export async function listActiveParserAlerts(
