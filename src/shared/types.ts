@@ -28,6 +28,7 @@ export interface CutFlowerRawItem {
   rawDisplay: string;
   fallbackCleanedJa: string;
   sizes: string[];
+  limitedStores?: string[];
   lotCount: number;
 }
 
@@ -53,6 +54,7 @@ export interface CutFlowerItem {
   enName: string;
   category: string;
   sizes: string[];
+  limitedStores: string[];
   lotCount: number;
   source: FlowerSource;
   aiModel: string | null;

@@ -5,6 +5,7 @@ import {
   Check,
   CheckCircle2,
   Flower2,
+  MapPin,
   Pencil,
   RefreshCw,
   Search,
@@ -22,6 +23,15 @@ import { DictionaryDrawer } from './components/DictionaryDrawer.tsx';
 import { EditFlowerModal } from './components/EditFlowerModal.tsx';
 import { LightboxModal } from './components/LightboxModal.tsx';
 import { usePresence } from './hooks/usePresence.ts';
+
+const STORE_DISPLAY_ORDER = ['環八荻窪店', '明大前店', '永福店'];
+
+function formatStoreShortZh(store: string): string {
+  if (store === '環八荻窪店') return '环八荻洼';
+  if (store === '明大前店') return '明大前';
+  if (store === '永福店') return '永福';
+  return store.replace(/店$/, '');
+}
 
 function formatJstDisplayDate(isoDate: string): string {
   const parts = isoDate.split('-').map(Number);
@@ -108,6 +118,7 @@ export function App() {
     'all' | 'ai' | 'verified' | 'untranslated'
   >('all');
   const [categoryFilter, setCategoryFilter] = useState<string>('all');
+  const [storeFilter, setStoreFilter] = useState<string>('all');
 
   const [editingItem, setEditingItem] = useState<CutFlowerItem | null>(null);
   const [lastEditingItem, setLastEditingItem] = useState<CutFlowerItem | null>(null);
@@ -403,22 +414,60 @@ export function App() {
     return Array.from(counts.entries()).sort((a, b) => b[1] - a[1]);
   }, [data]);
 
+  const storeFilterMeta = useMemo(() => {
+    const counts = new Map<string, number>();
+    let generalCount = 0;
+    for (const item of data?.selectedBatch?.items || []) {
+      const stores = item.limitedStores || [];
+      if (stores.length === 0) {
+        generalCount += 1;
+      } else {
+        for (const store of stores) {
+          counts.set(store, (counts.get(store) || 0) + 1);
+        }
+      }
+    }
+    const stores = Array.from(counts.entries()).sort((a, b) => {
+      const ia = STORE_DISPLAY_ORDER.indexOf(a[0]);
+      const ib = STORE_DISPLAY_ORDER.indexOf(b[0]);
+      if (ia !== -1 && ib !== -1) return ia - ib;
+      if (ia !== -1) return -1;
+      if (ib !== -1) return 1;
+      return b[1] - a[1];
+    });
+    return { stores, generalCount, hasLimited: stores.length > 0 };
+  }, [data]);
+
   const filteredItems = useMemo(() => {
     const items = data?.selectedBatch?.items || [];
     const q = search.trim().toLowerCase();
     return items.filter((item) => {
       if (sourceFilter !== 'all' && item.source !== sourceFilter) return false;
       if (categoryFilter !== 'all' && item.category !== categoryFilter) return false;
+      const stores = item.limitedStores || [];
+      if (storeFilter === 'general' && stores.length > 0) return false;
+      if (
+        storeFilter !== 'all' &&
+        storeFilter !== 'general' &&
+        !stores.includes(storeFilter)
+      ) {
+        return false;
+      }
       if (!q) return true;
       return (
         item.cleanedJa.toLowerCase().includes(q) ||
         item.rawDisplay.toLowerCase().includes(q) ||
         item.zhName.toLowerCase().includes(q) ||
         item.enName.toLowerCase().includes(q) ||
-        item.category.toLowerCase().includes(q)
+        item.category.toLowerCase().includes(q) ||
+        stores.some(
+          (s) =>
+            s.toLowerCase().includes(q) ||
+            `${formatStoreShortZh(s)}限定`.toLowerCase().includes(q),
+        )
       );
     });
-  }, [data, search, sourceFilter, categoryFilter]);
+  }, [data, search, sourceFilter, categoryFilter, storeFilter]);
 
   const groupedByCategory = useMemo(() => {
     const map = new Map<string, CutFlowerItem[]>();
@@ -592,6 +641,7 @@ export function App() {
                       className={`batch-tab ${active ? 'active' : ''}`}
                       onClick={() => {
                         setCategoryFilter('all');
+                        setStoreFilter('all');
                         void fetchArrivals({ batchId: batch.id });
                       }}
                     >
@@ -718,6 +768,43 @@ export function App() {
                 ))}
               </div>
             )}
+
+            {storeFilterMeta.hasLimited && (
+              <div className="store-rail" role="group" aria-label="门店限定筛选">
+                <span className="rail-label" aria-hidden="true">
+                  <MapPin size={12} />
+                  门店
+                </span>
+                <button
+                  type="button"
+                  className={`store-chip ${storeFilter === 'all' ? 'active' : ''}`}
+                  onClick={() => setStoreFilter('all')}
+                >
+                  全部门店
+                </button>
+                {storeFilterMeta.stores.map(([store, count]) => (
+                  <button
+                    key={store}
+                    type="button"
+                    className={`store-chip ${storeFilter === store ? 'active' : ''}`}
+                    onClick={() => setStoreFilter(store)}
+                  >
+                    {formatStoreShortZh(store)}限定
+                    <span className="tabular">{count}</span>
+                  </button>
+                ))}
+                {storeFilterMeta.generalCount > 0 && (
+                  <button
+                    type="button"
+                    className={`store-chip ${storeFilter === 'general' ? 'active' : ''}`}
+                    onClick={() => setStoreFilter('general')}
+                  >
+                    不限门店
+                    <span className="tabular">{storeFilterMeta.generalCount}</span>
+                  </button>
+                )}
+              </div>
+            )}
           </div>
 
           {/* Category-Grouped Washi Sheet */}
@@ -830,7 +917,9 @@ export function App() {
                                 </a>
                               )}
 
-                              {(item.lotCount > 1 || item.sizes.length > 0) && (
+                              {(item.lotCount > 1 ||
+                                item.sizes.length > 0 ||
+                                (item.limitedStores?.length ?? 0) > 0) && (
                                 <div className="spec-tags">
                                   {item.lotCount > 1 && (
                                     <span className="spec-tag spec-tag-lot tabular">
@@ -843,6 +932,15 @@ export function App() {
                                       className="spec-tag spec-tag-size tabular"
                                     >
                                       {sz}
+                                    </span>
+                                  ))}
+                                  {(item.limitedStores || []).map((store) => (
+                                    <span
+                                      key={store}
+                                      className="spec-tag spec-tag-store"
+                                      title={`${store}限定入荷`}
+                                    >
+                                      {formatStoreShortZh(store)}限定
                                     </span>
                                   ))}
                                 </div>

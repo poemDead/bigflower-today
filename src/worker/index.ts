@@ -280,7 +280,7 @@ async function resolveAndStorePost(
         isRecovery: true,
       });
     }
-  } else if (existing?.parserMode === 'failed') {
+  } else if (existing && existing.parserMode !== 'rule') {
     await dismissParserAlert(env.DB, post.id);
     await commentGitHubIssueRecovery(env, {
       postId: post.id,
@@ -516,6 +516,7 @@ function mergeItemsWithDictionary(
       enName: entry?.enName || '',
       category: entry?.category || '',
       sizes: raw.sizes,
+      limitedStores: raw.limitedStores ?? [],
       lotCount: raw.lotCount,
       source: entry ? entry.status : 'untranslated',
       aiModel: entry?.aiModel ?? null,

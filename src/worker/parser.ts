@@ -445,6 +445,86 @@ function isBoilerplateLine(line: string): boolean {
   );
 }
 
+const PARSER_SCHEMA_VERSION = 'v2';
+
+const STORE_LIMIT_SUFFIX_RE =
+  /[\s\u3000]*[（(]?([^\s\u3000()（）]+?店)限定(?:入荷)?[）)]?\s*$/;
+
+function normalizeStoreName(raw: string): string {
+  const norm = toFullWidthKatakana(raw).trim();
+  if (/環[八8]荻窪|荻窪/.test(norm)) return '環八荻窪店';
+  if (/明大前/.test(norm)) return '明大前店';
+  if (/永福/.test(norm)) return '永福店';
+  return norm.endsWith('店') ? norm : `${norm}店`;
+}
+
+/**
+ * Extracts trailing store-limited notations (e.g. `環八荻窪店限定入荷`, `明大前店限定入荷`,
+ * `永福店限定入荷`, or compound `環八荻窪・永福店限定入荷`) from a flower name/column,
+ * returning the cleaned text and normalized canonical store names.
+ */
+export function extractStoreLimitTags(text: string): {
+  cleanedText: string;
+  stores: string[];
+} {
+  let current = text.trim();
+  const collected: string[] = [];
+
+  while (current.length > 0) {
+    const match = current.match(STORE_LIMIT_SUFFIX_RE);
+    if (!match) break;
+
+    const rawGroup = match[1];
+    const parts = rawGroup
+      .split(/[・･／/、,&＆]+/)
+      .map((p) => p.trim())
+      .filter((p) => p.length > 0)
+      .map(normalizeStoreName);
+
+    // Prepend so multiple trailing tags preserve left-to-right order
+    collected.unshift(...parts);
+    current = current.slice(0, current.length - match[0].length).trim();
+  }
+
+  const stores: string[] = [];
+  for (const store of collected) {
+    if (!stores.includes(store)) {
+      stores.push(store);
+    }
+  }
+
+  return { cleanedText: current, stores };
+}
+
+function extractRowStoreTags(cols: string[]): {
+  cols: string[];
+  limitedStores: string[];
+} {
+  const cleanedCols: string[] = [];
+  const limitedStores: string[] = [];
+
+  for (const col of cols) {
+    const { cleanedText, stores } = extractStoreLimitTags(col);
+    for (const store of stores) {
+      if (!limitedStores.includes(store)) {
+        limitedStores.push(store);
+      }
+    }
+    if (cleanedText.length > 0) {
+      cleanedCols.push(cleanedText);
+    }
+  }
+
+  return { cols: cleanedCols, limitedStores };
+}
+
+function isLikelySizeOrGrade(col: string): boolean {
+  const norm = toFullWidthKatakana(col).trim().toUpperCase();
+  return /^(?:\d+(?:\.\d+)?(?:CM|MM|M)?|[0-9]*[LMS]|2L|3L|4L|SS|秀|優|良|特秀|規格外)$/.test(
+    norm,
+  );
+}
+
 function splitColumns(line: string): string[] {
   if (line.includes('\t')) {
     return line
@@ -541,14 +621,17 @@ export function extractCutFlowersByLineBounds(
       continue;
     }
 
-    const cols = splitColumns(line);
-    if (cols.length === 0) continue;
-    if (cols[cols.length - 1] === '寸') continue;
+    const rawCols = splitColumns(line);
+    if (rawCols.length === 0) continue;
+    if (rawCols[rawCols.length - 1] === '寸') continue;
 
     const fullLineNorm = toFullWidthKatakana(line);
     if (SKIP_NON_FLOWER_KEYWORDS.some((kw) => fullLineNorm.includes(kw))) {
       continue;
     }
+
+    const { cols, limitedStores } = extractRowStoreTags(rawCols);
+    if (cols.length === 0) continue;
 
     let rawDisplay = '';
     let keySource = '';
@@ -574,12 +657,21 @@ export function extractCutFlowersByLineBounds(
       if (size && !existing.sizes.includes(size)) {
         existing.sizes.push(size);
       }
+      if (limitedStores.length > 0) {
+        if (!existing.limitedStores) existing.limitedStores = [];
+        for (const store of limitedStores) {
+          if (!existing.limitedStores.includes(store)) {
+            existing.limitedStores.push(store);
+          }
+        }
+      }
     } else {
       itemMap.set(rawKey, {
         rawKey,
         rawDisplay,
         fallbackCleanedJa: normalizeFallbackJa(keySource),
         sizes: size ? [size] : [],
+        limitedStores,
         lotCount: 1,
       });
     }
@@ -725,14 +817,33 @@ export function parseCutFlowersFromPostContent(
     }
 
     if (mode === 'waiting') {
-      continue;
+      // Handle cut-flower posts where the shop omitted both `切花` and `品名\t品種` headers
+      // and jumped straight into tab-delimited item rows after the disclaimer boilerplate.
+      if (mentionsCut && line.includes('\t')) {
+        const probeCols = splitColumns(line);
+        if (
+          probeCols.length >= 2 &&
+          probeCols[probeCols.length - 1] !== '寸' &&
+          !isLikelyPottedItemLine(line)
+        ) {
+          const { cols: cleanProbe } = extractRowStoreTags(probeCols);
+          mode =
+            cleanProbe.length === 2 && isLikelySizeOrGrade(cleanProbe[1])
+              ? 'name_size'
+              : 'group_variety';
+        } else {
+          continue;
+        }
+      } else {
+        continue;
+      }
     }
 
-    const cols = splitColumns(line);
-    if (cols.length === 0) continue;
+    const rawCols = splitColumns(line);
+    if (rawCols.length === 0) continue;
 
     // Guard: if a row unexpectedly ends with `寸` or contains potted markers, we've entered potted plants
-    if (cols[cols.length - 1] === '寸' || isLikelyPottedItemLine(line)) {
+    if (rawCols[rawCols.length - 1] === '寸' || isLikelyPottedItemLine(line)) {
       if (itemMap.size > 0) {
         mode = 'ended';
         break;
@@ -744,6 +855,9 @@ export function parseCutFlowersFromPostContent(
     if (SKIP_NON_FLOWER_KEYWORDS.some((kw) => fullLineNorm.includes(kw))) {
       continue;
     }
+
+    const { cols, limitedStores } = extractRowStoreTags(rawCols);
+    if (cols.length === 0) continue;
 
     let rawDisplay = '';
     let keySource = '';
@@ -769,12 +883,21 @@ export function parseCutFlowersFromPostContent(
       if (size && !existing.sizes.includes(size)) {
         existing.sizes.push(size);
       }
+      if (limitedStores.length > 0) {
+        if (!existing.limitedStores) existing.limitedStores = [];
+        for (const store of limitedStores) {
+          if (!existing.limitedStores.includes(store)) {
+            existing.limitedStores.push(store);
+          }
+        }
+      }
     } else {
       itemMap.set(rawKey, {
         rawKey,
         rawDisplay,
         fallbackCleanedJa: normalizeFallbackJa(keySource),
         sizes: size ? [size] : [],
+        limitedStores,
         lotCount: 1,
       });
     }
@@ -869,7 +992,9 @@ export function parseBlogRssXml(xml: string, now: Date = new Date()): ParsedBlog
       rawItems: parsed.rawItems,
       plainText: parsed.plainText,
       rawExcerpt: parsed.rawExcerpt,
-      contentFingerprint: simpleHashHex(`${title}\n${parsed.plainText}`),
+      contentFingerprint: simpleHashHex(
+        `${PARSER_SCHEMA_VERSION}\n${title}\n${parsed.plainText}`,
+      ),
       ruleNeedsFallback: parsed.ruleNeedsFallback,
       fallbackReason: parsed.fallbackReason,
     });

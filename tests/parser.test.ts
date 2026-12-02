@@ -7,6 +7,7 @@ import {
 import {
   buildCanonicalRawKey,
   extractCutFlowersByLineBounds,
+  extractStoreLimitTags,
   normalizeFallbackJa,
   parseBlogRssXml,
   parseTouchakuHtml,
@@ -209,7 +210,7 @@ describe('parseBlogRssXml', () => {
     const plainText = [
       'パソコンでの閲覧推奨です。',
       '品名\t品種',
-      'ｱｽﾀｰ\tｽﾃﾗﾄｯﾌﾟﾌﾞﾙｰ',
+      'ｱｽﾀｰ\tｽﾃﾗﾄｯﾌﾟﾌﾞﾙｰ　　環八荻窪店限定入荷',
       'ﾗﾅﾝｷｭﾗｽ\tあんずてまり',
       '鉢花・苗',
       'ﾊﾅﾅｴﾓﾉﾙｲ\tｱﾙﾒﾘｱ\t3.5\t寸',
@@ -224,6 +225,108 @@ describe('parseBlogRssXml', () => {
     expect(extracted.map((i) => i.fallbackCleanedJa)).toEqual([
       'アスター ステラトップブルー',
       'ラナンキュラス あんずてまり',
+    ]);
+    expect(extracted[0].limitedStores).toEqual(['環八荻窪店']);
+    expect(extracted[1].limitedStores).toEqual([]);
+  });
+
+  it('parses headerless TSV cut-flower posts (12/2 blog-entry-1844 regression) and stops at 鉢花', () => {
+    const dec02RegressionXml = `<?xml version="1.0" encoding="UTF-8"?>
+<rdf:RDF xmlns="http://purl.org/rss/1.0/" xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#" xmlns:dc="http://purl.org/dc/elements/1.1/" xmlns:content="http://purl.org/rss/1.0/modules/content/">
+  <item rdf:about="http://bigflowersugi.blog.fc2.com/blog-entry-1844.html">
+    <link>http://bigflowersugi.blog.fc2.com/blog-entry-1844.html</link>
+    <title>12/2 切花入荷品種詳細</title>
+    <content:encoded><![CDATA[入荷時間は以下のリンクからご確認ください。<br>https://www.bigflower.co.jp/hp/i-touchakuDisp.htm<br><br>パソコンでの閲覧推奨です。<br>当日入荷情報のデータに載っている商品の店舗在庫についてはご確認の上ご来店ください。<br><br>SPｷｸ	ダンテ<br>SPｷｸ	ﾊｲﾗﾝﾄﾞﾏﾑ<br>ｴﾀﾞﾓﾉ	ｺｯﾄﾝﾂﾘｰ<br>輪菊･白"精興の誠"	ｾｲｺｳﾉﾏｺﾄ<br><br>鉢花<br>			<br>品名	品種	大きさ(寸)	ﾎﾟｲﾝｾﾁｱ(ﾊﾁ)	ﾌﾟﾘﾒｰﾛﾚｯﾄﾞ	5	寸<br>ｼｸﾗﾒﾝ(ﾊﾁ)	パステル	6	寸]]></content:encoded>
+    <dc:subject>切り花入荷品種詳細</dc:subject>
+    <dc:date>2026-12-02T10:32:06+09:00</dc:date>
+  </item>
+  <item rdf:about="http://bigflowersugi.blog.fc2.com/blog-entry-1999.html">
+    <link>http://bigflowersugi.blog.fc2.com/blog-entry-1999.html</link>
+    <title>12/4 切花入荷品種詳細</title>
+    <content:encoded><![CDATA[パソコンでの閲覧推奨です。<br>ｱﾘｿﾞﾅｲﾄｽｷﾞ'ﾌﾞﾙ-ｱｲｽ'	50CM<br>ｳﾗｼﾞﾛﾓﾐ	40CM<br>ｻﾑﾗｲ08	秀]]></content:encoded>
+    <dc:subject>切り花入荷品種詳細</dc:subject>
+    <dc:date>2026-12-04T10:00:00+09:00</dc:date>
+  </item>
+</rdf:RDF>`;
+
+    const posts = parseBlogRssXml(
+      dec02RegressionXml,
+      new Date('2026-12-02T11:00:00+09:00'),
+    );
+    expect(posts).toHaveLength(2);
+
+    const dec02 = posts[0];
+    expect(dec02.hasCutFlowers).toBe(true);
+    expect(dec02.ruleNeedsFallback).toBe(false);
+    expect(dec02.rawItems.map((i) => i.fallbackCleanedJa)).toEqual([
+      'SPキク ダンテ',
+      'SPキク ハイランドマム',
+      'コットンツリー',
+      '輪菊・白「精興の誠」',
+    ]);
+
+    const nameSizeHeaderless = posts[1];
+    expect(nameSizeHeaderless.ruleNeedsFallback).toBe(false);
+    expect(nameSizeHeaderless.rawItems.map((i) => i.fallbackCleanedJa)).toEqual([
+      'アリゾナイトスギ「ブルーアイス」',
+      'ウラジロモミ',
+      'サムライ08',
+    ]);
+    expect(nameSizeHeaderless.rawItems.map((i) => i.sizes)).toEqual([
+      ['50CM'],
+      ['40CM'],
+      ['秀'],
+    ]);
+  });
+
+  it('extracts store-limited suffixes into limitedStores tags and deduplicates canonical rawKeys', () => {
+    expect(extractStoreLimitTags('ﾛｲﾔﾙMIX　　明大前店限定入荷')).toEqual({
+      cleanedText: 'ﾛｲﾔﾙMIX',
+      stores: ['明大前店'],
+    });
+    expect(extractStoreLimitTags('ｻﾑﾗｲ08（環八荻窪・永福店限定入荷）')).toEqual({
+      cleanedText: 'ｻﾑﾗｲ08',
+      stores: ['環八荻窪店', '永福店'],
+    });
+
+    const storeLimitedXml = `<?xml version="1.0" encoding="UTF-8"?>
+<rdf:RDF xmlns="http://purl.org/rss/1.0/" xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#" xmlns:dc="http://purl.org/dc/elements/1.1/" xmlns:content="http://purl.org/rss/1.0/modules/content/">
+  <item rdf:about="http://bigflowersugi.blog.fc2.com/blog-entry-1842.html">
+    <link>http://bigflowersugi.blog.fc2.com/blog-entry-1842.html</link>
+    <title>11/30 切花・鉢花入荷品種詳細</title>
+    <content:encoded><![CDATA[切花<br>品名	品種<br>SPｷｸ	ﾛｲﾔﾙMIX　　明大前店限定入荷<br>SPｷｸ	ﾛｲﾔﾙMIX　永福店限定入荷<br>ｶﾞｰﾍﾞﾗ	ガーベラ　　環八荻窪店限定入荷<br>ﾕｰｶﾘ	ｸﾞﾆﾕｰｶﾘｴﾀﾞｶﾞﾜﾘ　　環八荻窪店限定入荷<br>ﾕｰｶﾘ	ｸﾞﾆﾕｰｶﾘｴﾀﾞｶﾞﾜﾘ	<br>ﾊﾞﾗ	ｻﾑﾗｲ08	明大前店限定入荷]]></content:encoded>
+    <dc:subject>切り花入荷品種詳細</dc:subject>
+    <dc:date>2026-11-30T10:30:00+09:00</dc:date>
+  </item>
+</rdf:RDF>`;
+
+    const posts = parseBlogRssXml(
+      storeLimitedXml,
+      new Date('2026-11-30T11:00:00+09:00'),
+    );
+    expect(posts).toHaveLength(1);
+    const items = posts[0].rawItems;
+    expect(items.map((i) => ({ key: i.rawKey, stores: i.limitedStores, lots: i.lotCount }))).toEqual([
+      {
+        key: 'spキク ロイヤルmix',
+        stores: ['明大前店', '永福店'],
+        lots: 2,
+      },
+      {
+        key: 'ガーベラ',
+        stores: ['環八荻窪店'],
+        lots: 1,
+      },
+      {
+        key: 'グニユーカリエダガワリ',
+        stores: ['環八荻窪店'],
+        lots: 2,
+      },
+      {
+        key: 'バラ サムライ08',
+        stores: ['明大前店'],
+        lots: 1,
+      },
     ]);
   });
 });

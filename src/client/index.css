@@ -18,6 +18,9 @@
   --vermilion-hover: #ab3c1e;
   --vermilion-soft: #fcedea;
   --vermilion-border: rgba(198, 73, 40, 0.28);
+  --ochre: #8f5314;
+  --ochre-soft: #fbf1df;
+  --ochre-border: #e6cfa6;
   --danger: #b83b3b;
   --danger-soft: #fdeeee;
   --radius-lg: 16px;
@@ -674,6 +677,69 @@ select:focus-visible {
   transform: scale(0.97);
 }
 
+.store-rail {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  overflow-x: auto;
+  overscroll-behavior-x: contain;
+  padding-top: 7px;
+  scrollbar-width: none;
+}
+
+.store-rail::-webkit-scrollbar {
+  display: none;
+}
+
+.rail-label {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  font-size: 11.5px;
+  color: var(--ink-muted);
+  white-space: nowrap;
+  padding-right: 2px;
+  flex-shrink: 0;
+}
+
+.store-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 25px;
+  padding: 0 9px;
+  border-radius: 5px;
+  border: 1px solid var(--border);
+  background: transparent;
+  color: var(--ink-secondary);
+  font-size: 12px;
+  white-space: nowrap;
+  transition: background-color 150ms ease, border-color 150ms ease, color 150ms ease, transform 160ms var(--ease-out);
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .store-chip:hover:not(.active) {
+    background: var(--surface-soft);
+    color: var(--ink);
+  }
+}
+
+.store-chip.active {
+  background: var(--ochre-soft);
+  border-color: var(--ochre-border);
+  color: var(--ochre);
+  font-weight: 600;
+}
+
+.store-chip:active {
+  transform: scale(0.97);
+}
+
+.store-chip span {
+  font-size: 11px;
+  opacity: 0.78;
+}
+
 /* Category-Grouped Washi Sheet */
 .flower-sheet {
   background: var(--surface);
@@ -891,6 +957,13 @@ select:focus-visible {
   color: var(--ink-secondary);
   border: 1px solid var(--border);
   font-weight: 500;
+}
+
+.spec-tag-store {
+  background: var(--ochre-soft);
+  color: var(--ochre);
+  border: 1px solid var(--ochre-border);
+  font-weight: 600;
 }
 
 .flower-sub-line {
@@ -1516,6 +1589,7 @@ select:focus-visible {
   .ai-stop-btn:active,
   .filter-btn:active,
   .cat-chip:active,
+  .store-chip:active,
   .check-circle:active:not(:disabled),
   .row-translate-btn:active:not(:disabled),
   .icon-btn:active,
@@ -1594,7 +1668,8 @@ select:focus-visible {
     padding: 0 12px;
   }
 
-  .cat-chip {
+  .cat-chip,
+  .store-chip {
     height: 32px;
     padding: 0 11px;
     font-size: 12.5px;

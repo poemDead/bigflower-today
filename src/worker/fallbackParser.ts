@@ -4,6 +4,7 @@ import type { AiEnvConfig } from './ai.ts';
 import {
   buildCanonicalRawKey,
   extractCutFlowersByLineBounds,
+  extractStoreLimitTags,
   normalizeFallbackJa,
   toFullWidthKatakana,
   type LineBoundsSelection,
@@ -216,7 +217,11 @@ function parseExtractedArray(rawText: string): CutFlowerRawItem[] {
   const itemMap = new Map<string, CutFlowerRawItem>();
   for (const row of parsed as ExtractedFlowerRow[]) {
     if (!row || typeof row !== 'object') continue;
-    const rawName = typeof row.name === 'string' ? row.name.trim() : '';
+    const rawInput = typeof row.name === 'string' ? row.name.trim() : '';
+    if (!rawInput) continue;
+
+    const { cleanedText: rawName, stores: limitedStores } =
+      extractStoreLimitTags(rawInput);
     if (!rawName) continue;
 
     const rawKey = buildCanonicalRawKey(rawName);
@@ -238,12 +243,21 @@ function parseExtractedArray(rawText: string): CutFlowerRawItem[] {
       for (const sz of sizes) {
         if (!existing.sizes.includes(sz)) existing.sizes.push(sz);
       }
+      if (limitedStores.length > 0) {
+        if (!existing.limitedStores) existing.limitedStores = [];
+        for (const store of limitedStores) {
+          if (!existing.limitedStores.includes(store)) {
+            existing.limitedStores.push(store);
+          }
+        }
+      }
     } else {
       itemMap.set(rawKey, {
         rawKey,
         rawDisplay: rawName,
         fallbackCleanedJa: normalizeFallbackJa(rawName),
         sizes,
+        limitedStores,
         lotCount,
       });
     }
