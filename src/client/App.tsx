@@ -5,6 +5,8 @@ import {
   Check,
   CheckCircle2,
   Flower2,
+  Layers,
+  ListOrdered,
   MapPin,
   Pencil,
   RefreshCw,
@@ -119,6 +121,7 @@ export function App() {
   >('all');
   const [categoryFilter, setCategoryFilter] = useState<string>('all');
   const [storeFilter, setStoreFilter] = useState<string>('all');
+  const [viewMode, setViewMode] = useState<'original' | 'grouped'>('original');
 
   const [editingItem, setEditingItem] = useState<CutFlowerItem | null>(null);
   const [lastEditingItem, setLastEditingItem] = useState<CutFlowerItem | null>(null);
@@ -495,6 +498,163 @@ export function App() {
     return list;
   }, [data]);
 
+  const renderFlowerRow = (item: CutFlowerItem) => {
+    const isAi = item.source === 'ai';
+    const isVerified = item.source === 'verified';
+    const isUntranslated = item.source === 'untranslated';
+    const zhSearchUrl = item.zhName ? buildGoogleImageUrl(item.zhName) : null;
+
+    return (
+      <li key={item.rawKey} className="flower-row">
+        <button
+          type="button"
+          className={`check-circle ${item.source}`}
+          data-just-confirmed={
+            isVerified && justConfirmedKey === item.rawKey ? '' : undefined
+          }
+          disabled={
+            isVerified ||
+            confirmingKey === item.rawKey ||
+            translatingKey === item.rawKey
+          }
+          onClick={() => {
+            if (isAi) void handleConfirmItem(item);
+            else if (
+              isUntranslated &&
+              data?.aiConfigured &&
+              data?.canTriggerAi
+            ) {
+              void handleTranslateSingleItem(item);
+            } else {
+              setEditingItem(item);
+            }
+          }}
+          title={
+            isVerified
+              ? '已收入永久词典'
+              : isAi
+                ? '点击确认并收入词典'
+                : data?.aiConfigured && data?.canTriggerAi
+                  ? '点击用 AI 翻译'
+                  : '点击编辑并录入词典'
+          }
+          aria-label={
+            isVerified
+              ? `${item.cleanedJa} 已收入词典`
+              : isAi
+                ? `确认 ${item.cleanedJa} 收入词典`
+                : `翻译 ${item.cleanedJa}`
+          }
+        >
+          {isVerified && (
+            <Check
+              key="verified"
+              size={11}
+              strokeWidth={2.8}
+              className="check-icon"
+            />
+          )}
+          {isAi && <Check key="ai" size={11} strokeWidth={2.4} />}
+          {isUntranslated && (
+            <Sparkles
+              size={10}
+              className={translatingKey === item.rawKey ? 'spin' : ''}
+            />
+          )}
+        </button>
+
+        <div className="flower-main">
+          <div className="flower-name-line">
+            <a
+              href={item.googleImageUrl}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="ja-search-link"
+              title={`用日文「${item.cleanedJa}」去 Google 搜图`}
+            >
+              <span>{item.cleanedJa}</span>
+              <ArrowUpRight size={12} className="search-arrow" />
+            </a>
+
+            {item.zhName && zhSearchUrl && (
+              <a
+                href={zhSearchUrl}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="zh-search-link"
+                title={`用中文「${item.zhName}」去 Google 搜图`}
+              >
+                <span>{item.zhName}</span>
+                <ArrowUpRight size={11} className="search-arrow" />
+              </a>
+            )}
+
+            {(item.lotCount > 1 ||
+              item.sizes.length > 0 ||
+              (item.limitedStores?.length ?? 0) > 0) && (
+              <div className="spec-tags">
+                {item.lotCount > 1 && (
+                  <span className="spec-tag spec-tag-lot tabular">
+                    ×{item.lotCount} 批
+                  </span>
+                )}
+                {item.sizes.map((sz) => (
+                  <span key={sz} className="spec-tag spec-tag-size tabular">
+                    {sz}
+                  </span>
+                ))}
+                {(item.limitedStores || []).map((store) => (
+                  <span
+                    key={store}
+                    className="spec-tag spec-tag-store"
+                    title={`${store}限定入荷`}
+                  >
+                    {formatStoreShortZh(store)}限定
+                  </span>
+                ))}
+              </div>
+            )}
+          </div>
+
+          {(item.enName || isUntranslated) && (
+            <div className="flower-sub-line">
+              {item.enName ? (
+                <span className="flower-en">{item.enName}</span>
+              ) : (
+                <span className="flower-placeholder">
+                  {translating ? 'AI 正在翻译中...' : '暂未翻译中英文'}
+                </span>
+              )}
+            </div>
+          )}
+        </div>
+
+        <div className="flower-actions">
+          {isUntranslated && data?.aiConfigured && data?.canTriggerAi && (
+            <button
+              type="button"
+              className="row-translate-btn"
+              disabled={translatingKey === item.rawKey || translating}
+              onClick={() => void handleTranslateSingleItem(item)}
+            >
+              {translatingKey === item.rawKey ? '翻译中' : '翻译'}
+            </button>
+          )}
+
+          <button
+            type="button"
+            className="icon-btn"
+            onClick={() => setEditingItem(item)}
+            title="修改花名并写入词典"
+            aria-label={`修改 ${item.cleanedJa}`}
+          >
+            <Pencil size={13} />
+          </button>
+        </div>
+      </li>
+    );
+  };
+
   return (
     <div className="page-shell">
       <header className="topbar">
@@ -653,57 +813,80 @@ export function App() {
                 })}
               </div>
 
-              {data.aiConfigured &&
-                data.canTriggerAi &&
-                data.selectedBatch &&
-                data.stats.untranslated > 0 && (
-                  <div className="ai-controls">
-                    <button
-                      type="button"
-                      className="ai-action-btn"
-                      disabled={translating}
-                      onClick={() =>
-                        void runSingleChunkTranslation(data.selectedBatch!.id, 10)
-                      }
-                    >
-                      <Sparkles size={13} className={translating ? 'spin' : ''} />
-                      <span className="tabular">
-                        {translating
-                          ? translateProgress
-                            ? `翻译中（已出 ${translateProgress.done}，剩 ${translateProgress.remaining}）`
-                            : 'AI 翻译中...'
-                          : data.stats.untranslated <= 10
-                            ? `AI 翻译剩余 ${data.stats.untranslated} 种`
-                            : `AI 翻译下 10 种（剩 ${data.stats.untranslated}）`}
-                      </span>
-                    </button>
+              <div className="batch-bar-right">
+                <div className="view-toggle" role="group" aria-label="列表排序方式">
+                  <button
+                    type="button"
+                    aria-pressed={viewMode === 'original'}
+                    className={`view-toggle-btn ${viewMode === 'original' ? 'active' : ''}`}
+                    onClick={() => setViewMode('original')}
+                  >
+                    <ListOrdered size={12} />
+                    原始顺序
+                  </button>
+                  <button
+                    type="button"
+                    aria-pressed={viewMode === 'grouped'}
+                    className={`view-toggle-btn ${viewMode === 'grouped' ? 'active' : ''}`}
+                    onClick={() => setViewMode('grouped')}
+                  >
+                    <Layers size={12} />
+                    按类分组
+                  </button>
+                </div>
 
-                    {!translating && data.stats.untranslated > 10 && (
+                {data.aiConfigured &&
+                  data.canTriggerAi &&
+                  data.selectedBatch &&
+                  data.stats.untranslated > 0 && (
+                    <div className="ai-controls">
                       <button
                         type="button"
-                        className="ai-secondary-btn"
+                        className="ai-action-btn"
+                        disabled={translating}
                         onClick={() =>
-                          void runContinuousTranslation(data.selectedBatch!.id)
+                          void runSingleChunkTranslation(data.selectedBatch!.id, 10)
                         }
-                        title="每 10 种一批连续识别，可随时点击停止"
                       >
-                        连续分批
+                        <Sparkles size={13} className={translating ? 'spin' : ''} />
+                        <span className="tabular">
+                          {translating
+                            ? translateProgress
+                              ? `翻译中（已出 ${translateProgress.done}，剩 ${translateProgress.remaining}）`
+                              : 'AI 翻译中...'
+                            : data.stats.untranslated <= 10
+                              ? `AI 翻译剩余 ${data.stats.untranslated} 种`
+                              : `AI 翻译下 10 种（剩 ${data.stats.untranslated}）`}
+                        </span>
                       </button>
-                    )}
 
-                    {translating && translateProgress && (
-                      <button
-                        type="button"
-                        className="ai-stop-btn"
-                        onClick={() => {
-                          stopTranslateRef.current = true;
-                        }}
-                      >
-                        停止
-                      </button>
-                    )}
-                  </div>
-                )}
+                      {!translating && data.stats.untranslated > 10 && (
+                        <button
+                          type="button"
+                          className="ai-secondary-btn"
+                          onClick={() =>
+                            void runContinuousTranslation(data.selectedBatch!.id)
+                          }
+                          title="每 10 种一批连续识别，可随时点击停止"
+                        >
+                          连续分批
+                        </button>
+                      )}
+
+                      {translating && translateProgress && (
+                        <button
+                          type="button"
+                          className="ai-stop-btn"
+                          onClick={() => {
+                            stopTranslateRef.current = true;
+                          }}
+                        >
+                          停止
+                        </button>
+                      )}
+                    </div>
+                  )}
+              </div>
             </div>
 
             <div className="tools-row">
@@ -807,10 +990,22 @@ export function App() {
             )}
           </div>
 
-          {/* Category-Grouped Washi Sheet */}
+          {/* Washi Flower Sheet (Original Order by Default, Toggleable Category Grouping) */}
           <main className="flower-sheet">
-            {groupedByCategory.length === 0 ? (
+            {filteredItems.length === 0 ? (
               <div className="empty-state">这一期里暂时没找到对应的花材</div>
+            ) : viewMode === 'original' ? (
+              <section className="flower-group">
+                <header className="group-head">
+                  <h3 className="group-title">
+                    {categoryFilter === 'all'
+                      ? '原始进货顺序'
+                      : `${categoryFilter} · 原始顺序`}
+                  </h3>
+                  <span className="group-count tabular">{filteredItems.length} 种</span>
+                </header>
+                <ul className="flower-list">{filteredItems.map(renderFlowerRow)}</ul>
+              </section>
             ) : (
               groupedByCategory.map(([catName, items]) => (
                 <section key={catName} className="flower-group">
@@ -819,173 +1014,7 @@ export function App() {
                     <span className="group-count tabular">{items.length} 种</span>
                   </header>
 
-                  <ul className="flower-list">
-                    {items.map((item) => {
-                      const isAi = item.source === 'ai';
-                      const isVerified = item.source === 'verified';
-                      const isUntranslated = item.source === 'untranslated';
-                      const zhSearchUrl = item.zhName
-                        ? buildGoogleImageUrl(item.zhName)
-                        : null;
-
-                      return (
-                        <li key={item.rawKey} className="flower-row">
-                          <button
-                            type="button"
-                            className={`check-circle ${item.source}`}
-                            data-just-confirmed={
-                              isVerified && justConfirmedKey === item.rawKey
-                                ? ''
-                                : undefined
-                            }
-                            disabled={
-                              isVerified ||
-                              confirmingKey === item.rawKey ||
-                              translatingKey === item.rawKey
-                            }
-                            onClick={() => {
-                              if (isAi) void handleConfirmItem(item);
-                              else if (
-                                isUntranslated &&
-                                data.aiConfigured &&
-                                data.canTriggerAi
-                              ) {
-                                void handleTranslateSingleItem(item);
-                              } else {
-                                setEditingItem(item);
-                              }
-                            }}
-                            title={
-                              isVerified
-                                ? '已收入永久词典'
-                                : isAi
-                                  ? '点击确认并收入词典'
-                                  : data.aiConfigured && data.canTriggerAi
-                                    ? '点击用 AI 翻译'
-                                    : '点击编辑并录入词典'
-                            }
-                            aria-label={
-                              isVerified
-                                ? `${item.cleanedJa} 已收入词典`
-                                : isAi
-                                  ? `确认 ${item.cleanedJa} 收入词典`
-                                  : `翻译 ${item.cleanedJa}`
-                            }
-                          >
-                            {isVerified && (
-                              <Check
-                                key="verified"
-                                size={11}
-                                strokeWidth={2.8}
-                                className="check-icon"
-                              />
-                            )}
-                            {isAi && <Check key="ai" size={11} strokeWidth={2.4} />}
-                            {isUntranslated && (
-                              <Sparkles
-                                size={10}
-                                className={
-                                  translatingKey === item.rawKey ? 'spin' : ''
-                                }
-                              />
-                            )}
-                          </button>
-
-                          <div className="flower-main">
-                            <div className="flower-name-line">
-                              <a
-                                href={item.googleImageUrl}
-                                target="_blank"
-                                rel="noopener noreferrer"
-                                className="ja-search-link"
-                                title={`用日文「${item.cleanedJa}」去 Google 搜图`}
-                              >
-                                <span>{item.cleanedJa}</span>
-                                <ArrowUpRight size={12} className="search-arrow" />
-                              </a>
-
-                              {item.zhName && zhSearchUrl && (
-                                <a
-                                  href={zhSearchUrl}
-                                  target="_blank"
-                                  rel="noopener noreferrer"
-                                  className="zh-search-link"
-                                  title={`用中文「${item.zhName}」去 Google 搜图`}
-                                >
-                                  <span>{item.zhName}</span>
-                                  <ArrowUpRight size={11} className="search-arrow" />
-                                </a>
-                              )}
-
-                              {(item.lotCount > 1 ||
-                                item.sizes.length > 0 ||
-                                (item.limitedStores?.length ?? 0) > 0) && (
-                                <div className="spec-tags">
-                                  {item.lotCount > 1 && (
-                                    <span className="spec-tag spec-tag-lot tabular">
-                                      ×{item.lotCount} 批
-                                    </span>
-                                  )}
-                                  {item.sizes.map((sz) => (
-                                    <span
-                                      key={sz}
-                                      className="spec-tag spec-tag-size tabular"
-                                    >
-                                      {sz}
-                                    </span>
-                                  ))}
-                                  {(item.limitedStores || []).map((store) => (
-                                    <span
-                                      key={store}
-                                      className="spec-tag spec-tag-store"
-                                      title={`${store}限定入荷`}
-                                    >
-                                      {formatStoreShortZh(store)}限定
-                                    </span>
-                                  ))}
-                                </div>
-                              )}
-                            </div>
-
-                            {(item.enName || isUntranslated) && (
-                              <div className="flower-sub-line">
-                                {item.enName ? (
-                                  <span className="flower-en">{item.enName}</span>
-                                ) : (
-                                  <span className="flower-placeholder">
-                                    {translating ? 'AI 正在翻译中...' : '暂未翻译中英文'}
-                                  </span>
-                                )}
-                              </div>
-                            )}
-                          </div>
-
-                          <div className="flower-actions">
-                            {isUntranslated && data.aiConfigured && data.canTriggerAi && (
-                              <button
-                                type="button"
-                                className="row-translate-btn"
-                                disabled={translatingKey === item.rawKey || translating}
-                                onClick={() => void handleTranslateSingleItem(item)}
-                              >
-                                {translatingKey === item.rawKey ? '翻译中' : '翻译'}
-                              </button>
-                            )}
-
-                            <button
-                              type="button"
-                              className="icon-btn"
-                              onClick={() => setEditingItem(item)}
-                              title="修改花名并写入词典"
-                              aria-label={`修改 ${item.cleanedJa}`}
-                            >
-                              <Pencil size={13} />
-                            </button>
-                          </div>
-                        </li>
-                      );
-                    })}
-                  </ul>
+                  <ul className="flower-list">{items.map(renderFlowerRow)}</ul>
                 </section>
               ))
             )}
